@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelRCA — Grievance Root-Cause Intelligence & Repeat-Complaint Prevention</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.45); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.7); }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useRef, useEffect } = React;
+
+    // Lightweight Lucide Icon helper compatible with standalone HTML in Chrome
+    function Icon({ name, className = 'w-4 h-4' }) {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (ref.current && window.lucide && window.lucide.icons) {
+          const iconDef = window.lucide.icons[name];
+          if (iconDef) {
+            ref.current.innerHTML = '';
+            const svgEl = window.lucide.createElement(iconDef);
+            className.split(' ').filter(Boolean).forEach((cls) => svgEl.classList.add(cls));
+            ref.current.appendChild(svgEl);
+          }
+        }
+      }, [name, className]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" />;
+    }
+
+    // Gemini API helper with exponential backoff
+    async function callGeminiAPI({ prompt, systemInstruction, responseSchema = null }) {
+      const apiKey = '';
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        ...(systemInstruction && {
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+        }),
+        ...(responseSchema && {
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+      };
+
+      let delay = 1000;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const result = await response.json();
+          const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!text) throw new Error('Empty response from Gemini');
+          return responseSchema ? JSON.parse(text) : text;
+        } catch (err) {
+          if (attempt === 2) throw err;
+          await new Promise((res) => setTimeout(res, delay));
+          delay *= 2;
+        }
+      }
+    }
+
+    // Shared Enterprise Datasets
+    const INITIAL_CLUSTERS = [
+      {
+        id: 'RCA-2026-884',
+        title: 'Delayed Refund Webhook Sync on UPI Reversals',
+        department: 'Billing & Payments',
+        severity: 'Critical',
+        confidence: 97.4,
+        affectedTickets: 1420,
+        repeatRate: 64.2,
+        estimatedRevenueAtRisk: '$184,500',
+        sampleVerbatims: [
+          'Money debited via UPI 4 days ago, order cancelled automatically, still no refund in bank account.',
+          'Raised 3 tickets already! Support keeps saying 48 hours for UPI reversal. Where is my money?',
+        ],
+        fiveWhys: [
+          { level: 'Why 1 (Symptom)', text: 'Customers are not receiving UPI refunds within the promised 48-hour SLA, leading to 3.2x repeat follow-ups.' },
+          { level: 'Why 2 (Proximate)', text: 'Order Management System (OMS) fails to mark refund status as "Disbursed" even after gateway clearance.' },
+          { level: 'Why 3 (Systemic)', text: 'Payment Gateway webhook retries time out after 3,000ms during peak evening settlement batches.' },
+          { level: 'Why 4 (Architectural)', text: 'Synchronous HTTP webhook receiver lacks a dead-letter queue (DLQ) and idempotent reconciliation worker.' },
+          { level: 'Why 5 (Root Cause)', text: 'Legacy payment-adapter v2.4 drops unacknowledged callbacks without triggering an automated ledger audit.' },
+        ],
+        recommendedFix: 'Deploy async Kafka consumer for gateway settlement webhooks + automated 6-hour reconciliation sweep.',
+        linkedCapaId: 'CAPA-104',
+      },
+      {
+        id: 'RCA-2026-879',
+        title: 'Damaged Outer Carton & Liquid Leakage in North Zone Hub',
+        department: 'Logistics & Fulfillment',
+        severity: 'High',
+        confidence: 94.8,
+        affectedTickets: 985,
+        repeatRate: 48.5,
+        estimatedRevenueAtRisk: '$92,300',
+        sampleVerbatims: [
+          'Even my replacement order arrived leaking inside the box! Poor bubble wrap.',
+          'Outer carton was completely crushed at Delhi hub. Second time receiving damaged goods.',
+        ],
+        fiveWhys: [
+          { level: 'Why 1 (Symptom)', text: 'High volume of damaged-in-transit claims and repeat replacement failures in North Zone.' },
+          { level: 'Why 2 (Proximate)', text: 'High-viscosity liquid SKUs are breaking under conveyor sorting pressure.' },
+          { level: 'Why 3 (Systemic)', text: 'North Zone Hub switched to single-wall 3-ply corrugated boxes for multi-item orders.' },
+          { level: 'Why 4 (Process)', text: 'WMS dimensioning rules failed to flag fragile liquid SKUs for mandatory air-column dunnage.' },
+          { level: 'Why 5 (Root Cause)', text: 'SKU packaging master table missing fragility attribute overrides after vendor catalog migration.' },
+        ],
+        recommendedFix: 'Enforce 5-ply box + pneumatic air-pouch rule in WMS for SKU category LIQ-04; audit North Hub chute speed.',
+        linkedCapaId: 'CAPA-107',
+      },
+      {
+        id: 'RCA-2026-871',
+        title: 'OTP Authentication Timeout on Legacy Android OS (< v11)',
+        department: 'Product & App Tech',
+        severity: 'High',
+        confidence: 92.1,
+        affectedTickets: 760,
+        repeatRate: 53.0,
+        estimatedRevenueAtRisk: '$64,000',
+        sampleVerbatims: [
+          'Cannot log in since Tuesday update. OTP arrives after 10 minutes when session already expired.',
+          'Tried resetting password 5 times, keeps kicking me back to login screen.',
+        ],
+        fiveWhys: [
+          { level: 'Why 1 (Symptom)', text: 'Users on Android 9/10 experience login loops and call support repeatedly for manual access.' },
+          { level: 'Why 2 (Proximate)', text: 'SMS Retriever API fails to auto-read OTP and manual entry triggers token expiry error.' },
+          { level: 'Why 3 (Systemic)', text: 'Auth microservice reduced OTP TTL from 300s to 90s while carrier SMS latency averaged 110s.' },
+          { level: 'Why 4 (Technical)', text: 'Client v4.18 introduced WebView TLS 1.3 strict handshake incompatible with older system WebViews.' },
+          { level: 'Why 5 (Root Cause)', text: 'Release gate lacked regression testing matrix on Android API levels 28–29.' },
+        ],
+        recommendedFix: 'Extend OTP validity to 240s with WhatsApp/Voice fallback & patch client v4.18.2 TLS fallback.',
+        linkedCapaId: 'CAPA-099',
+      },
+      {
+        id: 'RCA-2026-862',
+        title: 'Premature Auto-Closure of Tier-1 Support Tickets Before Verification',
+        department: 'Customer Operations',
+        severity: 'Medium',
+        confidence: 95.9,
+        affectedTickets: 1190,
+        repeatRate: 79.4,
+        estimatedRevenueAtRisk: '$118,200',
+        sampleVerbatims: [
+          'You marked my ticket as Solved without even fixing my subscription billing! Opening ticket #4.',
+          'Why does your system auto-close tickets after 24 hours when I am waiting on your team?',
+        ],
+        fiveWhys: [
+          { level: 'Why 1 (Symptom)', text: '79.4% of tickets closed with macro "Awaiting Backend Update" are reopened within 48 hours.' },
+          { level: 'Why 2 (Proximate)', text: 'CRM automation closes any ticket in "Pending" state after 24 hours of customer inactivity.' },
+          { level: 'Why 3 (Systemic)', text: 'Agents place tickets awaiting internal ops teams into "Pending-Customer" instead of "On-Hold".' },
+          { level: 'Why 4 (Incentive)', text: 'Agent KPI scorecard penalizes open ticket aging > 24h without distinguishing internal dependencies.' },
+          { level: 'Why 5 (Root Cause)', text: 'Misaligned SLA metric design incentivizes premature status transitions over true First-Contact Resolution.' },
+        ],
+        recommendedFix: 'Separate "Pending-Internal" SLA clock from agent AHT metrics; require customer confirmation before closure.',
+        linkedCapaId: 'CAPA-102',
+      },
+    ];
+
+    const INITIAL_TICKETS = [
+      {
+        id: 'GRV-2026-9410',
+        userId: 'USR-8842',
+        customerName: 'Ananya Sharma',
+        customerTier: 'Pro Member',
+        category: 'Billing & Payments',
+        orderRef: 'ORD-88291',
+        urgency: 'High',
+        subject: 'UPI Refund ₹4,599 stuck after auto-cancellation',
+        description:
+          'I cancelled my order #ORD-88291 four days ago and my ₹4,599 UPI refund is still not credited! I already chatted with support yesterday and the ticket was auto-closed saying wait 48 hours.',
+        status: 'AI Resolved',
+        createdAt: '2 hours ago',
+        contactCount: 2,
+        repeatRisk: 86,
+        sentiment: 'Frustrated (-0.78)',
+        linkedClusterId: 'RCA-2026-884',
+        linkedClusterTitle: 'Delayed Refund Webhook Sync on UPI Reversals',
+        aiResolution:
+          'We verified your UPI reversal (ARN #4092817462) was delayed by a payment gateway webhook timeout (Known Issue RCA-2026-884). We triggered an instant ledger reconciliation push—₹4,599 will reflect within 2 hours, plus a ₹250 instant wallet voucher has been added.',
+        compensationIssued: '₹250 Instant Wallet Credit + ARN Push',
+        rating: null,
+        isRepeatEscalation: true,
+        timeline: [
+          { step: 'Submitted via User Portal', time: '10:14 AM', done: true },
+          { step: 'AI Root-Cause Matched (RCA-2026-884)', time: '10:14 AM', done: true },
+          { step: 'Automated Ledger Push & Voucher Applied', time: '10:15 AM', done: true },
+          { step: 'Customer Confirmation', time: 'Pending', done: false },
+        ],
+      },
+      {
+        id: 'GRV-2026-9388',
+        userId: 'USR-8842',
+        customerName: 'Ananya Sharma',
+        customerTier: 'Pro Member',
+        category: 'Logistics & Fulfillment',
+        orderRef: 'ORD-87904',
+        urgency: 'Medium',
+        subject: 'Outer box crushed during North Hub transit',
+        description: 'Received my skincare bundle today and the outer carton was crushed with minor leakage on one bottle cap.',
+        status: 'Resolved',
+        createdAt: '3 days ago',
+        contactCount: 1,
+        repeatRisk: 32,
+        sentiment: 'Concerned (-0.42)',
+        linkedClusterId: 'RCA-2026-879',
+        linkedClusterTitle: 'Damaged Outer Carton & Liquid Leakage in North Zone Hub',
+        aiResolution:
+          'A free priority replacement with reinforced 5-ply pneumatic air-cushion packaging ([FRAGILE-5PLY-AIR]) has been dispatched under Tracking #AWB-77412.',
+        compensationIssued: 'Free Reinforced Replacement Dispatched',
+        rating: 5,
+        isRepeatEscalation: false,
+        timeline: [
+          { step: 'Submitted via User Portal', time: 'Nov 28', done: true },
+          { step: 'AI Root-Cause Matched (RCA-2026-879)', time: 'Nov 28', done: true },
+          { step: 'Reinforced Replacement Shipped', time: 'Nov 28', done: true },
+          { step: 'Delivered & Rated 5★', time: 'Nov 30', done: true },
+        ],
+      },
+    ];
+
+    const TREND_DATA = [
+      { date: 'Nov 18', total: 620, repeat: 185, prevented: 92, anomaly: false },
+      { date: 'Nov 19', total: 645, repeat: 190, prevented: 98, anomaly: false },
+      { date: 'Nov 20', total: 610, repeat: 178, prevented: 105, anomaly: false },
+      { date: 'Nov 21', total: 690, repeat: 210, prevented: 112, anomaly: false },
+      { date: 'Nov 22', total: 980, repeat: 412, prevented: 140, anomaly: true, note: 'UPI Gateway Webhook Outage' },
+      { date: 'Nov 23', total: 1120, repeat: 495, prevented: 188, anomaly: true, note: 'Peak Repeat Surge (RCA-884)' },
+      { date: 'Nov 24', total: 890, repeat: 340, prevented: 235, anomaly: false },
+      { date: 'Nov 25', total: 760, repeat: 265, prevented: 260, anomaly: false },
+      { date: 'Nov 26', total: 730, repeat: 230, prevented: 278, anomaly: false },
+      { date: 'Nov 27', total: 840, repeat: 310, prevented: 290, anomaly: true, note: 'North Hub Packaging Spike' },
+      { date: 'Nov 28', total: 715, repeat: 215, prevented: 312, anomaly: false },
+      { date: 'Nov 29', total: 670, repeat: 188, prevented: 325, anomaly: false },
+      { date: 'Nov 30', total: 640, repeat: 172, prevented: 342, anomaly: false },
+      { date: 'Dec 01', total: 615, repeat: 158, prevented: 358, anomaly: false },
+    ];
+
+    const DEPARTMENT_METRICS = [
+      { name: 'Billing & Payments', repeatRate: 34.8, topRca: 'UPI Refund Webhook Sync', mttr: '14.2h', color: 'bg-indigo-500' },
+      { name: 'Logistics & Fulfillment', repeatRate: 28.4, topRca: 'North Zone Carton Crush', mttr: '22.6h', color: 'bg-amber-500' },
+      { name: 'Customer Operations', repeatRate: 39.2, topRca: 'Premature Auto-Closure', mttr: '9.8h', color: 'bg-rose-500' },
+      { name: 'Product & App Tech', repeatRate: 21.5, topRca: 'Legacy Android OTP Loop', mttr: '18.4h', color: 'bg-emerald-500' },
+    ];
+
+    const INITIAL_RULES = [
+      {
+        id: 'RULE-01',
+        name: 'Proactive UPI Refund Delay Bridge & Instant Status SMS',
+        trigger: 'Refund pending > 36h AND Webhook status = Unacknowledged',
+        action: 'Send automated WhatsApp/SMS with live bank ARN + suppress premature closure',
+        preventedCount: 1240,
+        repeatReduction: '-41%',
+        active: true,
+      },
+      {
+        id: 'RULE-02',
+        name: '2nd-Contact VIP Fast-Track & Sentiment Escalation',
+        trigger: 'Customer contacts >= 2 times within 14 days AND Sentiment < -0.60',
+        action: 'Bypass Tier-1 bot, route to Senior Resolution Pod + auto-issue ₹250 goodwill credit',
+        preventedCount: 890,
+        repeatReduction: '-54%',
+        active: true,
+      },
+      {
+        id: 'RULE-03',
+        name: 'Replacement Order Packaging Upgrade Guardrail',
+        trigger: 'Ticket category = "Damaged Item" AND Replacement order generated',
+        action: 'Inject WMS override flag [FRAGILE-5PLY-AIR] + require hub photo QC scan',
+        preventedCount: 615,
+        repeatReduction: '-63%',
+        active: true,
+      },
+      {
+        id: 'RULE-04',
+        name: 'Anti-Premature Closure Confirmation Lock',
+        trigger: 'Ticket linked to active Engineering RCA Cluster',
+        action: 'Disable 24h auto-close timer; notify customer automatically upon CAPA deployment',
+        preventedCount: 1510,
+        repeatReduction: '-68%',
+        active: false,
+      },
+    ];
+
+    const INITIAL_CAPA = [
+      {
+        id: 'CAPA-104',
+        rcaId: 'RCA-2026-884',
+        title: 'Deploy Async Kafka Consumer & 6h Reconciliation Worker for UPI Webhooks',
+        owner: 'Rohan Kulkarni (Staff Payments Eng)',
+        stage: 'In Progress',
+        dueDate: 'Dec 04, 2026',
+        progress: 75,
+        preFixRepeatRate: '64.2%',
+        postFixRepeatRate: 'Target: <12%',
+      },
+      {
+        id: 'CAPA-107',
+        rcaId: 'RCA-2026-879',
+        title: 'Enforce 5-Ply Corrugated + Pneumatic Dunnage Rule in North Zone WMS',
+        owner: 'Meera Joshi (Head of Fulfillment Ops)',
+        stage: 'In Progress',
+        dueDate: 'Dec 03, 2026',
+        progress: 60,
+        preFixRepeatRate: '48.5%',
+        postFixRepeatRate: 'Target: <10%',
+      },
+      {
+        id: 'CAPA-102',
+        rcaId: 'RCA-2026-862',
+        title: 'Decouple "Pending-Internal" SLA Clock & Mandate Customer Closure Confirmation',
+        owner: 'Siddharth Verma (CX Operations Lead)',
+        stage: 'Verification',
+        dueDate: 'Dec 02, 2026',
+        progress: 90,
+        preFixRepeatRate: '79.4%',
+        postFixRepeatRate: '21.3% (48h cohort)',
+      },
+      {
+        id: 'CAPA-099',
+        rcaId: 'RCA-2026-871',
+        title: 'Extend OTP TTL to 240s + Patch Android WebView TLS 1.3 Handshake (v4.18.2)',
+        owner: 'Kavita Menon (Mobile Platform Lead)',
+        stage: 'Verified & Closed',
+        dueDate: 'Nov 28, 2026',
+        progress: 100,
+        preFixRepeatRate: '53.0%',
+        postFixRepeatRate: '6.4% (-87.9% drop)',
+      },
+    ];
+
+    function localFallbackDiagnose(category, subject, description) {
+      const combined = `${category} ${subject} ${description}`.toLowerCase();
+      let matched = INITIAL_CLUSTERS[0];
+      if (combined.includes('leak') || combined.includes('crush') || combined.includes('box') || combined.includes('damaged')) {
+        matched = INITIAL_CLUSTERS[1];
+      } else if (combined.includes('otp') || combined.includes('login') || combined.includes('app') || combined.includes('android')) {
+        matched = INITIAL_CLUSTERS[2];
+      } else if (combined.includes('closed') || combined.includes('reopen') || combined.includes('agent')) {
+        matched = INITIAL_CLUSTERS[3];
+      }
+
+      const repeatSignals = ['again', 'twice', 'already', 'closed', 'days', 'third', 'second', 'still'];
+      const hits = repeatSignals.filter((w) => combined.includes(w)).length;
+      const repeatRisk = Math.min(96, 58 + hits * 11);
+
+      const resolutions = {
+        'RCA-2026-884':
+          'Our AI Root-Cause Engine matched your payment reversal to a known UPI webhook sync delay (RCA-2026-884). We initiated an immediate ledger reconciliation push—your refund will credit within 2 hours, plus a ₹250 goodwill voucher has been added to your wallet.',
+        'RCA-2026-879':
+          'We matched your shipment issue to our North Zone packaging guardrail (RCA-2026-879). A free priority replacement with 5-ply pneumatic air-cushioning ([FRAGILE-5PLY-AIR]) has been dispatched automatically.',
+        'RCA-2026-871':
+          'We identified your login timeout as part of the Android session TTL issue (RCA-2026-871). A 24-hour Magic Login Link has been sent to your registered WhatsApp/Email.',
+        'RCA-2026-862':
+          'We noticed this is a follow-up on a prematurely closed case (RCA-2026-862). Your ticket is now locked against auto-closure and routed directly to a Senior Resolution Specialist.',
+      };
+
+      return {
+        linkedClusterId: matched.id,
+        linkedClusterTitle: matched.title,
+        department: matched.department,
+        repeatRisk,
+        sentiment: repeatRisk >= 75 ? 'Frustrated (-0.79)' : 'Concerned (-0.48)',
+        aiResolution: resolutions[matched.id] || resolutions['RCA-2026-884'],
+        compensationIssued: 'Priority Root-Cause Fast-Track + ₹250 Goodwill Credit',
+      };
+    }
+
+    function App() {
+      const [currentUser, setCurrentUser] = useState(null);
+      const [loginRoleTab, setLoginRoleTab] = useState('user');
+      const [loginName, setLoginName] = useState('Ananya Sharma');
+      const [loginEmail, setLoginEmail] = useState('ananya.sharma@example.com');
+      const [loginPasscode, setLoginPasscode] = useState('••••••••••••');
+
+      const [darkMode, setDarkMode] = useState(false);
+      const [userNavTab, setUserNavTab] = useState('resolve');
+      const [adminNavTab, setAdminNavTab] = useState('overview');
+
+      const [clusters, setClusters] = useState(INITIAL_CLUSTERS);
+      const [tickets, setTickets] = useState(INITIAL_TICKETS);
+      const [rules, setRules] = useState(INITIAL_RULES);
+      const [capaItems, setCapaItems] = useState(INITIAL_CAPA);
+
+      // User Form State
+      const [grievanceCategory, setGrievanceCategory] = useState('Billing & Payments');
+      const [grievanceOrderRef, setGrievanceOrderRef] = useState('ORD-90142');
+      const [grievanceUrgency, setGrievanceUrgency] = useState('High');
+      const [grievanceSubject, setGrievanceSubject] = useState('');
+      const [grievanceDesc, setGrievanceDesc] = useState('');
+      const [isSubmittingGrievance, setIsSubmittingGrievance] = useState(false);
+      const [latestSubmittedTicket, setLatestSubmittedTicket] = useState(null);
+
+      // User AI Problem-Solver Chat State
+      const [chatMessages, setChatMessages] = useState([
+        {
+          id: 'm1',
+          sender: 'ai',
+          text: 'Hello! I am Sentinel AI, your automated Grievance & Root-Cause Resolution Specialist. Describe any billing, delivery, app login, or support issue—I can diagnose root causes, trigger instant remedies, or log a ticket for you.',
+          time: 'Just now',
+        },
+      ]);
+      const [chatInput, setChatInput] = useState('');
+      const [isChatTyping, setIsChatTyping] = useState(false);
+      const chatEndRef = useRef(null);
+
+      // Admin Drawer & Modal State
+      const [searchQuery, setSearchQuery] = useState('');
+      const [severityFilter, setSeverityFilter] = useState('All');
+      const [selectedCluster, setSelectedCluster] = useState(null);
+      const [isGeneratingAiFix, setIsGeneratingAiFix] = useState(false);
+      const [aiGeneratedRcaBrief, setAiGeneratedRcaBrief] = useState(null);
+      const [showNewCapaModal, setShowNewCapaModal] = useState(false);
+      const [newCapaTitle, setNewCapaTitle] = useState('');
+      const [newCapaOwner, setNewCapaOwner] = useState('');
+      const [newCapaRca, setNewCapaRca] = useState('RCA-2026-884');
+
+      const [toastMessage, setToastMessage] = useState(null);
+
+      const triggerToast = (msg) => {
+        setToastMessage(msg);
+        setTimeout(() => setToastMessage(null), 3600);
+      };
+
+      useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, [chatMessages, isChatTyping]);
+
+      const handleLoginSubmit = (e) => {
+        e.preventDefault();
+        if (loginRoleTab === 'user') {
+          setCurrentUser({
+            role: 'user',
+            id: 'USR-8842',
+            name: loginName.trim() || 'Ananya Sharma',
+            email: loginEmail.trim() || 'ananya.sharma@example.com',
+            tier: 'Pro Member',
+          });
+          setUserNavTab('resolve');
+          triggerToast(`Signed in to User Portal as ${loginName.trim() || 'Ananya Sharma'}`);
+        } else {
+          setCurrentUser({
+            role: 'admin',
+            id: 'ADM-101',
+            name: loginName.trim() || 'Vikram Rao',
+            email: loginEmail.trim() || 'vikram.rao@sentinelrca.io',
+            title: 'Head of RCA & Service Intelligence',
+          });
+          setAdminNavTab('overview');
+          triggerToast(`Authenticated into Admin Command as ${loginName.trim() || 'Vikram Rao'}`);
+        }
+      };
+
+      const quickDemoLogin = (role) => {
+        if (role === 'user') {
+          setCurrentUser({
+            role: 'user',
+            id: 'USR-8842',
+            name: 'Ananya Sharma',
+            email: 'ananya.sharma@example.com',
+            tier: 'Pro Member',
+          });
+          setUserNavTab('resolve');
+          triggerToast('Logged in as Demo User: Ananya Sharma (#USR-8842)');
+        } else {
+          setCurrentUser({
+            role: 'admin',
+            id: 'ADM-101',
+            name: 'Vikram Rao',
+            email: 'vikram.rao@sentinelrca.io',
+            title: 'Head of RCA & Service Intelligence',
+          });
+          setAdminNavTab('overview');
+          triggerToast('Logged in as Demo Admin: Vikram Rao (Head of RCA)');
+        }
+      };
+
+      const handleUserGrievanceSubmit = async (e) => {
+        e.preventDefault();
+        if (!grievanceSubject.trim() || !grievanceDesc.trim()) return;
+        setIsSubmittingGrievance(true);
+
+        let diagnosis;
+        try {
+          const schema = {
+            type: 'OBJECT',
+            properties: {
+              linkedClusterId: { type: 'STRING' },
+              linkedClusterTitle: { type: 'STRING' },
+              department: { type: 'STRING' },
+              repeatRisk: { type: 'NUMBER' },
+              sentiment: { type: 'STRING' },
+              aiResolution: { type: 'STRING' },
+              compensationIssued: { type: 'STRING' },
+            },
+            required: [
+              'linkedClusterId',
+              'linkedClusterTitle',
+              'department',
+              'repeatRisk',
+              'sentiment',
+              'aiResolution',
+              'compensationIssued',
+            ],
+          };
+
+          const prompt = `Analyze this customer grievance and map it to one of the known systemic Root-Cause Clusters:
+- RCA-2026-884: Delayed Refund Webhook Sync on UPI Reversals (Billing & Payments)
+- RCA-2026-879: Damaged Outer Carton & Liquid Leakage in North Zone Hub (Logistics & Fulfillment)
+- RCA-2026-871: OTP Authentication Timeout on Legacy Android OS (< v11) (Product & App Tech)
+- RCA-2026-862: Premature Auto-Closure of Tier-1 Support Tickets Before Verification (Customer Operations)
+
+Category: ${grievanceCategory}
+Order/Ref: ${grievanceOrderRef}
+Urgency: ${grievanceUrgency}
+Subject: ${grievanceSubject}
+Description: ${grievanceDesc}`;
+
+          diagnosis = await callGeminiAPI({
+            prompt,
+            systemInstruction: 'You are Sentinel AI, an enterprise customer resolution & root-cause intelligence engine. Return valid JSON.',
+            responseSchema: schema,
+          });
+        } catch {
+          diagnosis = localFallbackDiagnose(grievanceCategory, grievanceSubject, grievanceDesc);
+        }
+
+        const contactCount = tickets.filter((t) => t.userId === currentUser.id).length + 1;
+        const isRepeatEscalation = contactCount >= 2 || diagnosis.repeatRisk >= 75;
+
+        const newTicket = {
+          id: `GRV-2026-${Math.floor(9420 + Math.random() * 570)}`,
+          userId: currentUser.id,
+          customerName: currentUser.name,
+          customerTier: currentUser.tier || 'Pro Member',
+          category: diagnosis.department || grievanceCategory,
+          orderRef: grievanceOrderRef || 'N/A',
+          urgency: grievanceUrgency,
+          subject: grievanceSubject,
+          description: grievanceDesc,
+          status: 'AI Resolved',
+          createdAt: 'Just now',
+          contactCount,
+          repeatRisk: Math.min(99, Math.round(diagnosis.repeatRisk)),
+          sentiment: diagnosis.sentiment,
+          linkedClusterId: diagnosis.linkedClusterId,
+          linkedClusterTitle: diagnosis.linkedClusterTitle,
+          aiResolution: diagnosis.aiResolution,
+          compensationIssued: diagnosis.compensationIssued,
+          rating: null,
+          isRepeatEscalation,
+          timeline: [
+            { step: 'Submitted via User Portal', time: 'Just now', done: true },
+            { step: `AI Root-Cause Matched (${diagnosis.linkedClusterId})`, time: 'Just now', done: true },
+            { step: 'Automated Resolution Applied', time: 'Just now', done: true },
+            { step: 'Customer Confirmation', time: 'Pending', done: false },
+          ],
+        };
+
+        setTickets((prev) => [newTicket, ...prev]);
+        setClusters((prev) =>
+          prev.map((c) =>
+            c.id === newTicket.linkedClusterId
+              ? { ...c, affectedTickets: c.affectedTickets + 1, sampleVerbatims: [newTicket.description, ...c.sampleVerbatims.slice(0, 2)] }
+              : c
+          )
+        );
+        setLatestSubmittedTicket(newTicket);
+        setGrievanceSubject('');
+        setGrievanceDesc('');
+        setIsSubmittingGrievance(false);
+        triggerToast(`Ticket ${newTicket.id} resolved by AI & synced to Admin Portal!`);
+      };
+
+      const handleSendChat = async (customText = null) => {
+        const textToSend = (customText ?? chatInput).trim();
+        if (!textToSend || isChatTyping) return;
+
+        const userMsg = {
+          id: `u-${Date.now()}`,
+          sender: 'user',
+          text: textToSend,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setChatMessages((prev) => [...prev, userMsg]);
+        if (!customText) setChatInput('');
+        setIsChatTyping(true);
+
+        let replyText = '';
+        try {
+          const historyContext = chatMessages
+            .slice(-4)
+            .map((m) => `${m.sender === 'user' ? 'Customer' : 'Sentinel AI'}: ${m.text}`)
+            .join('\n');
+
+          replyText = await callGeminiAPI({
+            prompt: `Conversation history:\n${historyContext}\n\nCustomer's latest message: ${textToSend}\n\nProvide a clear, empathetic, step-by-step resolution and explain any relevant root cause and immediate remedy.`,
+            systemInstruction: 'You are Sentinel AI, a helpful enterprise grievance resolution assistant. Be clear, concise, and actionable.',
+          });
+        } catch {
+          const fallback = localFallbackDiagnose('General', textToSend, textToSend);
+          replyText = `I matched your issue to systemic cluster **${fallback.linkedClusterId} (${fallback.linkedClusterTitle})**.\n\n**Immediate Action Taken:** ${fallback.aiResolution}\n\nYou can also click **"Escalate Chat to Ticket"** above to log this officially.`;
+        }
+
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `ai-${Date.now()}`,
+            sender: 'ai',
+            text: replyText,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        setIsChatTyping(false);
+      };
+
+      const handleEscalateChatToTicket = () => {
+        const lastUserMsg = [...chatMessages].reverse().find((m) => m.sender === 'user');
+        const summaryText = lastUserMsg ? lastUserMsg.text : 'Escalated AI Assistant troubleshooting session';
+        const diagnosis = localFallbackDiagnose('Customer Operations', 'AI Chat Escalation', summaryText);
+
+        const newTicket = {
+          id: `GRV-2026-${Math.floor(9420 + Math.random() * 570)}`,
+          userId: currentUser.id,
+          customerName: currentUser.name,
+          customerTier: currentUser.tier || 'Pro Member',
+          category: diagnosis.department,
+          orderRef: 'CHAT-ESC',
+          urgency: 'High',
+          subject: summaryText.slice(0, 56) + (summaryText.length > 56 ? '...' : ''),
+          description: summaryText,
+          status: 'Root-Cause Linked',
+          createdAt: 'Just now',
+          contactCount: tickets.filter((t) => t.userId === currentUser.id).length + 1,
+          repeatRisk: 88,
+          sentiment: 'Frustrated (-0.75)',
+          linkedClusterId: diagnosis.linkedClusterId,
+          linkedClusterTitle: diagnosis.linkedClusterTitle,
+          aiResolution: diagnosis.aiResolution,
+          compensationIssued: 'Senior Specialist Pod Assigned + Auto-Close Disabled',
+          rating: null,
+          isRepeatEscalation: true,
+          timeline: [
+            { step: 'Escalated from Sentinel AI Chat', time: 'Just now', done: true },
+            { step: `Linked to ${diagnosis.linkedClusterId}`, time: 'Just now', done: true },
+            { step: 'Assigned Senior Resolution Specialist', time: 'In Queue', done: true },
+            { step: 'Final Verification', time: 'Pending', done: false },
+          ],
+        };
+
+        setTickets((prev) => [newTicket, ...prev]);
+        setUserNavTab('tickets');
+        triggerToast(`Formal Grievance ${newTicket.id} created & routed to Admin Triage!`);
+      };
+
+      const handleRateTicket = (ticketId, stars) => {
+        setTickets((prev) =>
+          prev.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  rating: stars,
+                  status: stars >= 4 ? 'Resolved' : t.status,
+                  timeline: t.timeline.map((step, idx) =>
+                    idx === t.timeline.length - 1 ? { ...step, step: `Confirmed & Rated ${stars}★`, done: true } : step
+                  ),
+                }
+              : t
+          )
+        );
+        triggerToast(`Recorded ${stars}★ feedback on ${ticketId}.`);
+      };
+
+      const handleReopenRepeatTicket = (ticketId) => {
+        setTickets((prev) =>
+          prev.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  status: 'Repeat Alert',
+                  contactCount: t.contactCount + 1,
+                  repeatRisk: 96,
+                  isRepeatEscalation: true,
+                  urgency: 'Critical',
+                  timeline: [
+                    ...t.timeline,
+                    { step: 'REOPENED: Repeat Issue Flagged for Admin Prevention', time: 'Just now', done: true },
+                  ],
+                }
+              : t
+          )
+        );
+        triggerToast(`Repeat-Complaint Alert flagged for ${ticketId} in Admin Watchlist!`);
+      };
+
+      const handleGenerateAiEngineeringBrief = async (cluster) => {
+        setIsGeneratingAiFix(true);
+        setAiGeneratedRcaBrief(null);
+        try {
+          const text = await callGeminiAPI({
+            prompt: `Generate a crisp engineering & containment remediation brief for ${cluster.id}: "${cluster.title}".
+Root Cause: ${cluster.fiveWhys[4].text}
+Repeat Rate: ${cluster.repeatRate}%.
+Include: 1) Immediate Containment (0-24h), 2) Permanent Architectural Fix, and 3) Expected Repeat Reduction %.`,
+            systemInstruction: 'You are a Principal Reliability & CX Architect. Be clear and actionable.',
+          });
+          setAiGeneratedRcaBrief(text);
+        } catch {
+          setAiGeneratedRcaBrief(
+            `1) Containment (0-24h): Enable proactive status notifications + suppress premature ticket auto-closure.\n2) Permanent Fix: ${cluster.recommendedFix}\n3) Projected Impact: Reduces repeat rate from ${cluster.repeatRate}% to <9% within 7 days.`
+          );
+        }
+        setIsGeneratingAiFix(false);
+      };
+
+      const handleAdminDispatchPlaybook = (ticketId) => {
+        setTickets((prev) =>
+          prev.map((t) =>
+            t.id === ticketId
+              ? {
+                  ...t,
+                  status: 'Prevention Dispatched',
+                  isRepeatEscalation: false,
+                  repeatRisk: Math.max(15, t.repeatRisk - 55),
+                  timeline: [...t.timeline, { step: 'Admin Dispatched Repeat-Prevention Playbook', time: 'Just now', done: true }],
+                }
+              : t
+          )
+        );
+        triggerToast(`Prevention playbook dispatched for ${ticketId}.`);
+      };
+
+      const handleToggleRule = (ruleId) => {
+        setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, active: !r.active } : r)));
+        triggerToast(`Updated guardrail rule ${ruleId}.`);
+      };
+
+      const handleAdvanceCapa = (capaId) => {
+        const stages = ['In Progress', 'Verification', 'Verified & Closed'];
+        setCapaItems((prev) =>
+          prev.map((c) => {
+            if (c.id !== capaId) return c;
+            const nextStage = stages[Math.min(stages.length - 1, stages.indexOf(c.stage) + 1)];
+            const nextProgress = nextStage === 'Verified & Closed' ? 100 : nextStage === 'Verification' ? 90 : 75;
+            return {
+              ...c,
+              stage: nextStage,
+              progress: nextProgress,
+              postFixRepeatRate: nextStage === 'Verified & Closed' ? '7.2% (-86% drop)' : c.postFixRepeatRate,
+            };
+          })
+        );
+        triggerToast(`Advanced ${capaId} workflow stage.`);
+      };
+
+      const handleCreateCapa = (e) => {
+        e.preventDefault();
+        if (!newCapaTitle.trim() || !newCapaOwner.trim()) return;
+        setCapaItems((prev) => [
+          {
+            id: `CAPA-${Math.floor(110 + Math.random() * 89)}`,
+            rcaId: newCapaRca,
+            title: newCapaTitle,
+            owner: newCapaOwner,
+            stage: 'In Progress',
+            dueDate: 'Dec 10, 2026',
+            progress: 15,
+            preFixRepeatRate: '58.0%',
+            postFixRepeatRate: 'Target: <10%',
+          },
+          ...prev,
+        ]);
+        setNewCapaTitle('');
+        setNewCapaOwner('');
+        setShowNewCapaModal(false);
+        triggerToast('Created new CAPA action.');
+      };
+
+      const filteredClusters = useMemo(() => {
+        return clusters.filter((c) => {
+          const matchesSev = severityFilter === 'All' || c.severity === severityFilter;
+          const matchesQ =
+            !searchQuery.trim() ||
+            c.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            c.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            c.department.toLowerCase().includes(searchQuery.toLowerCase());
+          return matchesSev && matchesQ;
+        });
+      }, [clusters, severityFilter, searchQuery]);
+
+      const repeatWatchlist = useMemo(() => {
+        return tickets.filter((t) => t.isRepeatEscalation || t.repeatRisk >= 75 || t.status === 'Repeat Alert');
+      }, [tickets]);
+
+      const surfaceBg = darkMode ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200/90 text-slate-900';
+      const mutedText = darkMode ? 'text-slate-400' : 'text-slate-500';
+      const subtleBg = darkMode ? 'bg-slate-800/70 border-slate-700/80' : 'bg-slate-50 border-slate-200/70';
+
+      // 1. LOGIN & PORTAL ROLE-SELECTION WINDOW
+      if (!currentUser) {
+        return (
+          <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between p-4 sm:p-8 relative overflow-hidden">
+            <div className="pointer-events-none absolute -top-36 -left-36 w-96 h-96 rounded-full bg-indigo-600/20 blur-3xl" />
+            <div className="pointer-events-none absolute -bottom-36 -right-36 w-96 h-96 rounded-full bg-emerald-500/15 blur-3xl" />
+
+            <header className="max-w-6xl w-full mx-auto flex items-center justify-between relative z-10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-500 flex items-center justify-center shadow-lg">
+                  <Icon name="Cpu" className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <span className="font-bold text-lg tracking-tight text-white">SentinelRCA</span>
+                  <span className="ml-2 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    Chrome Ready
+                  </span>
+                </div>
+              </div>
+              <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Gemini AI Resolution & RCA Engine Online</span>
+              </div>
+            </header>
+
+            <main className="max-w-5xl w-full mx-auto my-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+              <div className="lg:col-span-6 space-y-6">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
+                  <Icon name="Sparkles" className="w-3.5 h-3.5" />
+                  <span>Grievance Root-Cause Intelligence & Prevention</span>
+                </div>
+
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
+                  Stop Repeat Complaints at the{' '}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-emerald-400">
+                    Systemic Root Cause
+                  </span>
+                </h1>
+
+                <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
+                  Separate <strong className="text-slate-200">User Self-Service & AI Problem-Solver</strong> and{' '}
+                  <strong className="text-slate-200">Admin Root-Cause & CAPA Command</strong> portals synchronized in real time.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <button
+                    onClick={() => quickDemoLogin('user')}
+                    className="text-left p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 transition group"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="p-2 rounded-lg bg-emerald-500/15 text-emerald-400">
+                        <Icon name="User" className="w-4 h-4" />
+                      </span>
+                      <span className="text-[11px] font-semibold text-emerald-400">1-Click Demo →</span>
+                    </div>
+                    <div className="font-bold text-sm text-white">Ananya Sharma (#USR-8842)</div>
+                    <div className="text-xs text-slate-400 mt-0.5">User Portal & AI Problem-Solver</div>
+                  </button>
+
+                  <button
+                    onClick={() => quickDemoLogin('admin')}
+                    className="text-left p-4 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/50 transition group"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="p-2 rounded-lg bg-indigo-500/15 text-indigo-400">
+                        <Icon name="ShieldCheck" className="w-4 h-4" />
+                      </span>
+                      <span className="text-[11px] font-semibold text-indigo-400">1-Click Demo →</span>
+                    </div>
+                    <div className="font-bold text-sm text-white">Vikram Rao (Head of RCA)</div>
+                    <div className="text-xs text-slate-400 mt-0.5">Admin Intelligence & CAPA Command</div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 bg-slate-900/95 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl">
+                <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-950 border border-slate-800 mb-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginRoleTab('user');
+                      setLoginName('Ananya Sharma');
+                      setLoginEmail('ananya.sharma@example.com');
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition ${
+                      loginRoleTab === 'user' ? 'bg-emerald-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon name="User" className="w-4 h-4" />
+                    <span>User Portal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginRoleTab('admin');
+                      setLoginName('Vikram Rao');
+                      setLoginEmail('vikram.rao@sentinelrca.io');
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition ${
+                      loginRoleTab === 'admin' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon name="ShieldCheck" className="w-4 h-4" />
+                    <span>Admin Command</span>
+                  </button>
+                </div>
+
+                <h2 className="text-xl font-bold text-white mb-1">
+                  {loginRoleTab === 'user' ? 'User Self-Service Sign In' : 'Admin RCA Command Sign In'}
+                </h2>
+                <p className="text-xs text-slate-400 mb-5">
+                  {loginRoleTab === 'user'
+                    ? 'Submit grievances, chat with Sentinel AI for instant fixes, and track tickets.'
+                    : 'Inspect AI root-cause clusters, 5-Whys chains, repeat-complaint watchlists, and CAPA.'}
+                </p>
+
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">Full Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={loginName}
+                      onChange={(e) => setLoginName(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">Email Address</label>
+                    <input
+                      type="email"
+                      required
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">Password / Passkey</label>
+                    <input
+                      type="password"
+                      required
+                      value={loginPasscode}
+                      onChange={(e) => setLoginPasscode(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className={`w-full py-3 px-4 rounded-xl text-sm font-bold text-white shadow-lg flex items-center justify-center gap-2 transition ${
+                      loginRoleTab === 'user' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                    }`}
+                  >
+                    <span>{loginRoleTab === 'user' ? 'Continue to User Portal' : 'Continue to Admin Command'}</span>
+                    <Icon name="ArrowRight" className="w-4 h-4" />
+                  </button>
+                </form>
+              </div>
+            </main>
+
+            <footer className="max-w-6xl w-full mx-auto text-center text-xs text-slate-500 relative z-10">
+              SentinelRCA Platform • Save this file as index.html and double-click to run in Google Chrome
+            </footer>
+          </div>
+        );
+      }
+
+      const userTickets = tickets.filter((t) => t.userId === currentUser.id);
+
+      return (
+        <div className={`min-h-screen flex flex-col ${darkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'}`}>
+          {toastMessage && (
+            <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 bg-slate-900 text-white border border-indigo-500/40 px-4 py-3 rounded-xl shadow-2xl text-xs font-medium">
+              <Icon name="Sparkles" className="w-4 h-4 text-emerald-400" />
+              <span>{toastMessage}</span>
+            </div>
+          )}
+
+          {/* Top Navigation Bar */}
+          <header className="sticky top-0 z-40 bg-slate-950 text-slate-200 border-b border-slate-800 px-4 sm:px-8 py-3">
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${currentUser.role === 'user' ? 'bg-emerald-600' : 'bg-indigo-600'}`}>
+                  <Icon name="Cpu" className="w-5 h-5 text-white" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-base text-white">SentinelRCA</span>
+                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                      currentUser.role === 'user'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
+                    }`}>
+                      {currentUser.role === 'user' ? 'User Portal' : 'Admin Command'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+                <button
+                  onClick={() => quickDemoLogin('user')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                    currentUser.role === 'user' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon name="User" className="w-3.5 h-3.5" />
+                  <span>User Portal</span>
+                </button>
+                <button
+                  onClick={() => quickDemoLogin('admin')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                    currentUser.role === 'admin' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Icon name="ShieldCheck" className="w-3.5 h-3.5" />
+                  <span>Admin Command</span>
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/15">{tickets.length}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setDarkMode(!darkMode)}
+                  className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"
+                  title="Toggle Theme"
+                >
+                  <Icon name={darkMode ? 'Sun' : 'Moon'} className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setCurrentUser(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-rose-950/60 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-rose-300"
+                >
+                  <Icon name="LogOut" className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* USER SELF-SERVICE & AI RESOLUTION PORTAL */}
+          {currentUser.role === 'user' && (
+            <div className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-8 space-y-6">
+              <div className={`rounded-2xl border p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${surfaceBg}`}>
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-500">
+                    {currentUser.name} • {currentUser.id}
+                  </span>
+                  <h1 className="text-2xl font-bold mt-0.5">User Self-Service & AI Problem-Solver</h1>
+                  <p className={`text-xs mt-1 ${mutedText}`}>
+                    Instant AI root-cause diagnosis, automated remedies, and live grievance tracking.
+                  </p>
+                </div>
+
+                <div className={`flex flex-wrap gap-1.5 p-1.5 rounded-xl border ${subtleBg}`}>
+                  <button
+                    onClick={() => setUserNavTab('resolve')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                      userNavTab === 'resolve' ? 'bg-emerald-600 text-white' : mutedText
+                    }`}
+                  >
+                    <Icon name="Sparkles" className="w-3.5 h-3.5" />
+                    <span>Submit & Auto-Resolve</span>
+                  </button>
+                  <button
+                    onClick={() => setUserNavTab('chat')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                      userNavTab === 'chat' ? 'bg-emerald-600 text-white' : mutedText
+                    }`}
+                  >
+                    <Icon name="Bot" className="w-3.5 h-3.5" />
+                    <span>AI Problem-Solver</span>
+                  </button>
+                  <button
+                    onClick={() => setUserNavTab('tickets')}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                      userNavTab === 'tickets' ? 'bg-emerald-600 text-white' : mutedText
+                    }`}
+                  >
+                    <Icon name="Ticket" className="w-3.5 h-3.5" />
+                    <span>My Grievances ({userTickets.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              {userNavTab === 'resolve' && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <div className={`lg:col-span-7 rounded-2xl border p-6 shadow-sm ${surfaceBg}`}>
+                    <h2 className="text-base font-bold mb-1">Submit Grievance for AI Auto-Resolution</h2>
+                    <p className={`text-xs mb-4 ${mutedText}`}>Use a quick-fill scenario or enter your own grievance below.</p>
+
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGrievanceCategory('Billing & Payments');
+                          setGrievanceOrderRef('ORD-91824');
+                          setGrievanceUrgency('High');
+                          setGrievanceSubject('UPI refund still pending after 4 days');
+                          setGrievanceDesc('Paid ₹2,850 via UPI on order #ORD-91824, cancelled automatically, refund not credited yet.');
+                        }}
+                        className={`text-xs px-3 py-1.5 rounded-lg border font-medium ${subtleBg} hover:border-emerald-500`}
+                      >
+                        Quick-Fill: Stuck UPI Refund
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGrievanceCategory('Logistics & Fulfillment');
+                          setGrievanceOrderRef('ORD-91502');
+                          setGrievanceUrgency('High');
+                          setGrievanceSubject('Crushed outer box & leaking item');
+                          setGrievanceDesc('Package arrived with crushed outer carton and liquid leakage inside.');
+                        }}
+                        className={`text-xs px-3 py-1.5 rounded-lg border font-medium ${subtleBg} hover:border-emerald-500`}
+                      >
+                        Quick-Fill: Damaged Box
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleUserGrievanceSubmit} className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">Category</label>
+                          <select
+                            value={grievanceCategory}
+                            onChange={(e) => setGrievanceCategory(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                          >
+                            <option>Billing & Payments</option>
+                            <option>Logistics & Fulfillment</option>
+                            <option>Product & App Tech</option>
+                            <option>Customer Operations</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">Order / Ref ID</label>
+                          <input
+                            type="text"
+                            value={grievanceOrderRef}
+                            onChange={(e) => setGrievanceOrderRef(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold mb-1">Urgency</label>
+                          <select
+                            value={grievanceUrgency}
+                            onChange={(e) => setGrievanceUrgency(e.target.value)}
+                            className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                          >
+                            <option>Critical</option>
+                            <option>High</option>
+                            <option>Medium</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Subject</label>
+                        <input
+                          type="text"
+                          required
+                          value={grievanceSubject}
+                          onChange={(e) => setGrievanceSubject(e.target.value)}
+                          placeholder="Enter subject..."
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Description</label>
+                        <textarea
+                          rows={4}
+                          required
+                          value={grievanceDesc}
+                          onChange={(e) => setGrievanceDesc(e.target.value)}
+                          placeholder="Describe the issue..."
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isSubmittingGrievance}
+                        className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
+                      >
+                        <Icon name="Sparkles" className="w-4 h-4" />
+                        <span>{isSubmittingGrievance ? 'Diagnosing Root Cause...' : 'Submit & Resolve with Gemini AI'}</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="lg:col-span-5">
+                    {latestSubmittedTicket ? (
+                      <div className={`rounded-2xl border-2 border-emerald-500 p-6 shadow-lg space-y-4 ${surfaceBg}`}>
+                        <div className="flex items-center justify-between">
+                          <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/15 text-emerald-500">
+                            ✓ AI Resolution Issued
+                          </span>
+                          <span className="font-mono text-xs font-bold text-indigo-500">{latestSubmittedTicket.id}</span>
+                        </div>
+                        <h3 className="text-base font-bold">{latestSubmittedTicket.subject}</h3>
+                        <p className={`text-xs ${mutedText}`}>
+                          Matched Root Cause: <strong>{latestSubmittedTicket.linkedClusterId}</strong> — {latestSubmittedTicket.linkedClusterTitle}
+                        </p>
+                        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs leading-relaxed">
+                          {latestSubmittedTicket.aiResolution}
+                        </div>
+                        <div className={`p-3 rounded-xl border flex justify-between text-xs ${subtleBg}`}>
+                          <span>Goodwill Remedy:</span>
+                          <span className="font-bold text-indigo-500">{latestSubmittedTicket.compensationIssued}</span>
+                        </div>
+                        <button
+                          onClick={() => quickDemoLogin('admin')}
+                          className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                        >
+                          View Synced Ticket in Admin Command →
+                        </button>
+                      </div>
+                    ) : (
+                      <div className={`rounded-2xl border p-6 shadow-sm space-y-3 ${surfaceBg}`}>
+                        <h3 className="text-sm font-bold flex items-center gap-2">
+                          <Icon name="ShieldCheck" className="w-4 h-4 text-indigo-500" />
+                          <span>Active Systemic Root-Cause Fixes</span>
+                        </h3>
+                        {clusters.slice(0, 3).map((c) => (
+                          <div key={c.id} className={`p-3 rounded-xl border text-xs space-y-1 ${subtleBg}`}>
+                            <div className="font-mono font-bold text-indigo-500">{c.id} • {c.department}</div>
+                            <div className="font-bold">{c.title}</div>
+                            <p className={mutedText}>{c.recommendedFix}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {userNavTab === 'chat' && (
+                <div className={`rounded-2xl border shadow-sm overflow-hidden flex flex-col h-[540px] ${surfaceBg}`}>
+                  <div className={`px-6 py-3.5 border-b flex items-center justify-between gap-2 ${subtleBg}`}>
+                    <div className="flex items-center gap-2.5">
+                      <Icon name="Bot" className="w-5 h-5 text-emerald-500" />
+                      <span className="text-sm font-bold">Sentinel AI Problem-Solver</span>
+                    </div>
+                    <button
+                      onClick={handleEscalateChatToTicket}
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                    >
+                      Escalate Chat to Ticket
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-6 space-y-3">
+                    {chatMessages.map((msg) => (
+                      <div key={msg.id} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-xl rounded-2xl px-4 py-3 text-sm whitespace-pre-line ${
+                          msg.sender === 'user'
+                            ? 'bg-emerald-600 text-white'
+                            : darkMode
+                            ? 'bg-slate-800 border border-slate-700'
+                            : 'bg-slate-100 border border-slate-200'
+                        }`}>
+                          {msg.text}
+                        </div>
+                      </div>
+                    ))}
+                    {isChatTyping && <div className="text-xs text-emerald-500 font-medium">Sentinel AI is thinking...</div>}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendChat();
+                    }}
+                    className={`p-4 border-t flex gap-2 ${subtleBg}`}
+                  >
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Describe your problem for step-by-step AI troubleshooting..."
+                      className={`flex-1 px-4 py-2.5 rounded-xl border text-sm ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200'}`}
+                    />
+                    <button type="submit" className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                      Send
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {userNavTab === 'tickets' && (
+                <div className="space-y-4">
+                  {userTickets.map((ticket) => (
+                    <div key={ticket.id} className={`rounded-2xl border p-6 shadow-sm space-y-3 ${surfaceBg}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-indigo-500">{ticket.id}</span>
+                            <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                              ticket.status === 'Repeat Alert' ? 'bg-rose-500/15 text-rose-500' : 'bg-emerald-500/15 text-emerald-500'
+                            }`}>
+                              {ticket.status}
+                            </span>
+                          </div>
+                          <h3 className="text-base font-bold mt-1">{ticket.subject}</h3>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <div className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs ${subtleBg}`}>
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                onClick={() => handleRateTicket(ticket.id, star)}
+                                className={(ticket.rating || 0) >= star ? 'text-amber-400 font-bold' : 'text-slate-400'}
+                              >
+                                ★
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            onClick={() => handleReopenRepeatTicket(ticket.id)}
+                            className="px-3 py-1.5 rounded-xl border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 text-xs font-semibold"
+                          >
+                            Issue Persists / Reopen
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className={`text-xs ${mutedText}`}>{ticket.description}</p>
+                      <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs">
+                        <strong>AI Resolution ({ticket.linkedClusterId}):</strong> {ticket.aiResolution}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ADMIN ROOT-CAUSE INTELLIGENCE & PREVENTION COMMAND */}
+          {currentUser.role === 'admin' && (
+            <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-2xl font-bold">Admin Root-Cause & Repeat-Prevention Command</h1>
+                  <p className={`text-xs ${mutedText}`}>Live telemetry across User Portal grievances, 5-Whys RCA clusters, and CAPA actions</p>
+                </div>
+
+                <div className={`flex flex-wrap gap-1.5 p-1.5 rounded-xl border ${subtleBg}`}>
+                  {[
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'triage', label: `Live Tickets (${tickets.length})` },
+                    { id: 'intelligence', label: `RCA & 5-Whys (${clusters.length})` },
+                    { id: 'prevention', label: `Repeat Watchlist (${repeatWatchlist.length})` },
+                    { id: 'capa', label: `CAPA (${capaItems.length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setAdminNavTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                        adminNavTab === tab.id ? 'bg-indigo-600 text-white' : mutedText
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {adminNavTab === 'overview' && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className={`rounded-2xl border p-5 ${surfaceBg}`}>
+                      <div className={`text-xs font-semibold ${mutedText}`}>Live Grievance Queue</div>
+                      <div className="text-2xl font-mono font-bold mt-1">{5910 + tickets.length}</div>
+                      <div className="text-xs text-emerald-500 mt-1">-8.2% vs prior 14d</div>
+                    </div>
+                    <div className={`rounded-2xl border p-5 ${surfaceBg}`}>
+                      <div className={`text-xs font-semibold ${mutedText}`}>Repeat-Complaint Rate</div>
+                      <div className="text-2xl font-mono font-bold mt-1 text-rose-500">23.8%</div>
+                      <div className="text-xs text-emerald-500 mt-1">-6.4% improvement</div>
+                    </div>
+                    <div className={`rounded-2xl border p-5 ${surfaceBg}`}>
+                      <div className={`text-xs font-semibold ${mutedText}`}>AI Auto-Resolution</div>
+                      <div className="text-2xl font-mono font-bold mt-1 text-emerald-500">68.4%</div>
+                      <div className="text-xs text-emerald-500 mt-1">+14.2% deflection</div>
+                    </div>
+                    <div className={`rounded-2xl border p-5 ${surfaceBg}`}>
+                      <div className={`text-xs font-semibold ${mutedText}`}>Prevented Repeats</div>
+                      <div className="text-2xl font-mono font-bold mt-1 text-indigo-500">4,255</div>
+                      <div className="text-xs text-emerald-500 mt-1">$412K churn saved</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className={`lg:col-span-2 rounded-2xl border p-6 ${surfaceBg}`}>
+                      <h2 className="text-base font-bold mb-4">14-Day Grievance Volume vs. Repeat Surge</h2>
+                      <div className="h-56 flex items-end justify-between gap-1.5 pt-6 pb-2 border-b border-slate-200 dark:border-slate-800">
+                        {TREND_DATA.map((d) => (
+                          <div key={d.date} className="group relative flex-1 flex flex-col items-center h-full justify-end">
+                            <div className="opacity-0 group-hover:opacity-100 pointer-events-none transition absolute -top-2 left-1/2 -translate-x-1/2 z-20 w-36 p-2 rounded-lg bg-slate-900 text-white text-[10px] shadow-xl">
+                              <div className="font-bold">{d.date}</div>
+                              <div>Total: {d.total}</div>
+                              <div className="text-rose-300">Repeat: {d.repeat}</div>
+                              <div className="text-emerald-300">Prevented: {d.prevented}</div>
+                            </div>
+                            <div className="w-full flex items-end justify-center gap-0.5 h-40">
+                              <div style={{ height: `${(d.total / 1200) * 100}%` }} className="w-1/3 rounded-t bg-indigo-500" />
+                              <div style={{ height: `${(d.repeat / 1200) * 100}%` }} className="w-1/3 rounded-t bg-rose-500" />
+                              <div style={{ height: `${(d.prevented / 1200) * 100}%` }} className="w-1/3 rounded-t bg-emerald-500" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className={`rounded-2xl border p-6 space-y-4 ${surfaceBg}`}>
+                      <h2 className="text-base font-bold">Department Repeat Hotspots</h2>
+                      {DEPARTMENT_METRICS.map((dept) => (
+                        <div key={dept.name} className="space-y-1">
+                          <div className="flex justify-between text-xs font-semibold">
+                            <span>{dept.name}</span>
+                            <span className="font-mono text-rose-500">{dept.repeatRate}%</span>
+                          </div>
+                          <div className={`w-full h-2 rounded-full ${darkMode ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                            <div style={{ width: `${dept.repeatRate * 2}%` }} className={`h-full rounded-full ${dept.color}`} />
+                          </div>
+                          <div className={`text-[11px] ${mutedText}`}>{dept.topRca}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {adminNavTab === 'triage' && (
+                <div className="space-y-4">
+                  {tickets.map((t) => (
+                    <div key={t.id} className={`rounded-2xl border p-6 space-y-3 ${surfaceBg}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-indigo-500">{t.id}</span>
+                            <span className={`text-xs px-2 py-0.5 rounded font-bold ${
+                              t.status === 'Repeat Alert' ? 'bg-rose-500/15 text-rose-500' : 'bg-emerald-500/15 text-emerald-500'
+                            }`}>
+                              {t.status}
+                            </span>
+                            <span className="text-xs text-amber-500 font-semibold">Repeat Risk: {t.repeatRisk}%</span>
+                          </div>
+                          <h3 className="text-base font-bold mt-1">{t.subject}</h3>
+                        </div>
+                        <button
+                          onClick={() => handleAdminDispatchPlaybook(t.id)}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                        >
+                          Dispatch Prevention Playbook
+                        </button>
+                      </div>
+                      <p className={`text-xs ${mutedText}`}>{t.description}</p>
+                      <div className={`p-3 rounded-xl border text-xs ${subtleBg}`}>
+                        <strong>AI Resolution:</strong> {t.aiResolution}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {adminNavTab === 'intelligence' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {clusters.map((cluster) => (
+                    <div key={cluster.id} className={`rounded-2xl border p-6 flex flex-col justify-between space-y-4 ${surfaceBg}`}>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-xs font-bold text-indigo-500">{cluster.id} • {cluster.department}</span>
+                          <span className="text-xs font-bold text-rose-500">Repeat: {cluster.repeatRate}%</span>
+                        </div>
+                        <h3 className="text-lg font-bold">{cluster.title}</h3>
+                        <p className={`text-xs italic ${mutedText}`}>"{cluster.sampleVerbatims[0]}"</p>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setSelectedCluster(cluster);
+                          setAiGeneratedRcaBrief(null);
+                        }}
+                        className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                      >
+                        Open 5-Whys & AI Fix Architect
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {adminNavTab === 'prevention' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {rules.map((rule) => (
+                    <div key={rule.id} className={`rounded-2xl border p-6 space-y-3 ${surfaceBg}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-xs font-bold text-indigo-500">{rule.id}</span>
+                        <button
+                          onClick={() => handleToggleRule(rule.id)}
+                          className={`px-3 py-1 rounded-full text-xs font-bold ${
+                            rule.active ? 'bg-emerald-500/15 text-emerald-500' : 'bg-slate-700 text-slate-300'
+                          }`}
+                        >
+                          {rule.active ? 'ACTIVE' : 'PAUSED'}
+                        </button>
+                      </div>
+                      <h3 className="text-base font-bold">{rule.name}</h3>
+                      <div className={`p-3 rounded-xl border text-xs space-y-1 ${subtleBg}`}>
+                        <div><strong>IF:</strong> {rule.trigger}</div>
+                        <div><strong>THEN:</strong> {rule.action}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {adminNavTab === 'capa' && (
+                <div className="space-y-4">
+                  <div className="flex justify-end">
+                    <button
+                      onClick={() => setShowNewCapaModal(true)}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                    >
+                      + New CAPA
+                    </button>
+                  </div>
+                  {capaItems.map((capa) => (
+                    <div key={capa.id} className={`rounded-2xl border p-6 space-y-3 ${surfaceBg}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="font-mono text-xs font-bold text-indigo-500">{capa.id} • {capa.rcaId} • {capa.stage}</span>
+                          <h3 className="text-base font-bold mt-0.5">{capa.title}</h3>
+                          <p className={`text-xs ${mutedText}`}>Owner: {capa.owner} • Due: {capa.dueDate}</p>
+                        </div>
+                        {capa.stage !== 'Verified & Closed' && (
+                          <button
+                            onClick={() => handleAdvanceCapa(capa.id)}
+                            className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+                          >
+                            Advance Stage →
+                          </button>
+                        )}
+                      </div>
+                      <div className={`w-full h-2 rounded-full ${darkMode ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                        <div style={{ width: `${capa.progress}%` }} className="h-full rounded-full bg-indigo-600" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5-WHYS DRAWER */}
+          {selectedCluster && (
+            <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60">
+              <div className={`w-full max-w-xl h-full overflow-y-auto p-6 space-y-5 ${surfaceBg}`}>
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="font-mono text-xs font-bold text-indigo-500">{selectedCluster.id}</span>
+                    <h2 className="text-xl font-bold mt-0.5">{selectedCluster.title}</h2>
+                  </div>
+                  <button onClick={() => setSelectedCluster(null)} className="px-3 py-1 rounded-lg border text-xs font-semibold">
+                    Close
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {selectedCluster.fiveWhys.map((w, idx) => (
+                    <div key={idx} className={`p-3 rounded-xl border text-xs ${idx === 4 ? 'border-indigo-500 bg-indigo-500/10' : subtleBg}`}>
+                      <div className="font-bold text-indigo-500">{w.level}</div>
+                      <div className="mt-0.5">{w.text}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <strong className="text-emerald-500">AI Fix Architect</strong>
+                    <button
+                      onClick={() => handleGenerateAiEngineeringBrief(selectedCluster)}
+                      disabled={isGeneratingAiFix}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold"
+                    >
+                      {isGeneratingAiFix ? 'Generating...' : 'Generate AI Brief'}
+                    </button>
+                  </div>
+                  <p>{selectedCluster.recommendedFix}</p>
+                  {aiGeneratedRcaBrief && <div className="whitespace-pre-line pt-2 border-t border-emerald-500/20">{aiGeneratedRcaBrief}</div>}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* NEW CAPA MODAL */}
+          {showNewCapaModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60">
+              <form onSubmit={handleCreateCapa} className={`w-full max-w-md rounded-2xl border p-6 space-y-4 ${surfaceBg}`}>
+                <h3 className="text-base font-bold">Create New CAPA</h3>
+                <select
+                  value={newCapaRca}
+                  onChange={(e) => setNewCapaRca(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                >
+                  {clusters.map((c) => (
+                    <option key={c.id} value={c.id}>{c.id} — {c.title}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={newCapaTitle}
+                  onChange={(e) => setNewCapaTitle(e.target.value)}
+                  placeholder="Corrective action title..."
+                  className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                />
+                <input
+                  type="text"
+                  required
+                  value={newCapaOwner}
+                  onChange={(e) => setNewCapaOwner(e.target.value)}
+                  placeholder="Action owner..."
+                  className={`w-full px-3 py-2 rounded-xl border text-xs ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+                />
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setShowNewCapaModal(false)} className="px-4 py-2 rounded-xl border text-xs font-semibold">
+                    Cancel
+                  </button>
+                  <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">
+                    Create
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
